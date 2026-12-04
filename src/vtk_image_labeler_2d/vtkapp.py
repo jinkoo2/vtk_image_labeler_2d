@@ -182,32 +182,43 @@ class Zooming:
         self.zoom_in_factor = 1.2
         self.zoom_out_factor = 0.8
 
+        self.interactor.AddObserver("MouseWheelForwardEvent", self.on_mouse_wheel_forward)
+        self.interactor.AddObserver("MouseWheelBackwardEvent", self.on_mouse_wheel_backward)
+
     def enable(self, enabled=True):
         self.enabled = enabled
-
-        if enabled:
-            self.mouse_wheel_forward_observer = self.interactor.AddObserver("MouseWheelForwardEvent", self.on_mouse_wheel_forward)
-            self.on_mouse_wheel_backward_observer = self.interactor.AddObserver("MouseWheelBackwardEvent", self.on_mouse_wheel_backward)
-        else:    
-            self.interactor.RemoveObserver(self.mouse_wheel_forward_observer)
-            self.interactor.RemoveObserver(self.on_mouse_wheel_backward_observer)   
-
         print(f"Zooming mode: {'enabled' if enabled else 'disabled'}")
-    
+
+    def _ctrl_held(self, interactor):
+        if interactor is not None:
+            try:
+                if interactor.GetControlKey():
+                    return True
+            except Exception:
+                pass
+        from PyQt5.QtCore import Qt
+        from PyQt5.QtWidgets import QApplication
+
+        app = QApplication.instance()
+        if app is None:
+            return False
+        return bool(app.keyboardModifiers() & Qt.ControlModifier)
+
+    def _wheel_zooms(self, interactor):
+        return self.enabled or self._ctrl_held(interactor)
+
     def on_mouse_wheel_forward(self, obj, event):
-        if not self.enabled:
+        if not self._wheel_zooms(obj):
             return
 
-        self.zoom_in()        
-
+        self.zoom_in()
         self.viewer.render_window.Render()
 
     def on_mouse_wheel_backward(self, obj, event):
-        if not self.enabled:
+        if not self._wheel_zooms(obj):
             return
 
         self.zoom_out()
-
         self.viewer.render_window.Render()
 
     def zoom_in(self):
@@ -762,7 +773,7 @@ def is_dicom(file_path):
 
 from PyQt5.QtWidgets import QMessageBox
 
-from PyQt5.QtCore import QEvent, QSettings
+from PyQt5.QtCore import QByteArray, QEvent, QSettings, QTimer
 
 from view_state import (
     as_bool,
@@ -775,7 +786,47 @@ from view_state import (
     window_level_settings_key,
 )
 
-settings = QSettings("_settings.conf", QSettings.IniFormat)
+def _project_dir():
+    """Repo root in a source checkout; folder of the executable when frozen."""
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    here = os.path.dirname(os.path.abspath(__file__))
+    root = os.path.abspath(os.path.join(here, os.pardir, os.pardir))
+    if os.path.isfile(os.path.join(root, "pyproject.toml")):
+        return root
+    return here
+
+
+def _resource_dir():
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return sys._MEIPASS
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def _settings_path():
+    """Settings stay at the project root, not inside the package directory."""
+    return os.path.join(_project_dir(), "_settings.conf")
+
+
+def _settings_bytes(value):
+    """QSettings IniFormat may hand back geometry as str or bytes."""
+    if value is None:
+        return None
+    if isinstance(value, QByteArray):
+        return value if not value.isEmpty() else None
+    if isinstance(value, bytes):
+        return QByteArray(value) if value else None
+    if isinstance(value, str) and value.startswith("@ByteArray(") and value.endswith(")"):
+        payload = value[len("@ByteArray("):-1]
+        try:
+            raw = payload.encode("latin1", errors="ignore").decode("unicode_escape").encode("latin1", errors="ignore")
+        except Exception:
+            return None
+        return QByteArray(raw) if raw else None
+    return None
+
+
+settings = QSettings(_settings_path(), QSettings.IniFormat)
 
 
 from vtk_segmentation_list_manager import SegmentationListManager
@@ -794,6 +845,8 @@ class MainWindow(QMainWindow):
         self._manager_visibility_actions = []
         self._manager_dock_open = {}
         self._restoring_ui = True
+        self._accept_ui_saves = False
+        self._first_show_done = False
         self._pending_maximized = False
 
         ### init ui ###    
@@ -818,6 +871,7 @@ class MainWindow(QMainWindow):
         ##########################
         # Segmentation List Manager
         self.segmentation_list_manager = SegmentationListManager(self.vtk_viewer, "Segmentations")
+        self.segmentation_list_manager.get_nnunet_prediction_context = self.get_nnunet_prediction_context
         toolbar, dock = self.segmentation_list_manager.setup_ui()
         if toolbar is not None:
             self.addToolBar(Qt.TopToolBarArea, toolbar)
@@ -900,6 +954,8 @@ class MainWindow(QMainWindow):
 
         self.add_exclusive_actions(self.nnunet_client_manager.get_exclusive_actions())
         self.nnunet_client_manager.log_message.connect(self.handle_log_message) # Connect log messages to a handler
+        self.nnunet_client_manager.image_dataset_downloaded.connect(self.nnunet_image_dataset_downloaded)
+        self.nnunet_client_manager.label_dataset_downloaded.connect(self.nnunet_label_dataset_downloaded)
         self.managers.append(self.nnunet_client_manager)
         self.nnunet_client_manager_widget = dock
         self._prepare_manager_dock(self.nnunet_client_manager, dock)
@@ -911,6 +967,7 @@ class MainWindow(QMainWindow):
         self.status_bar = self.statusBar()
         self.status_bar.showMessage("Ready")  # Initial message
 
+        self._apply_action_icons()
         self._restore_session_preferences()
 
         logger.info("MainWindow initialized")
@@ -920,6 +977,21 @@ class MainWindow(QMainWindow):
         #self.load_dicom(dicom_file)
 
 
+
+    def _apply_action_icons(self):
+        from ui_icons import apply_icon
+
+        def walk(menu):
+            for action in menu.actions():
+                apply_icon(action)
+                child = action.menu()
+                if child is not None:
+                    walk(child)
+
+        walk(self.menuBar())
+        for toolbar in self.findChildren(QToolBar):
+            for action in toolbar.actions():
+                apply_icon(action)
 
     def _prepare_manager_dock(self, manager, dock):
         if dock is None:
@@ -947,38 +1019,23 @@ class MainWindow(QMainWindow):
             dock.show()
         else:
             dock.hide()
-        dock.visibilityChanged.connect(
-            lambda is_visible, action=toggle_action, d=dock: self._sync_manager_toggle_action(
-                action, d, is_visible
-            )
-        )
+        # Tab changes and shutdown also emit visibilityChanged. Those must not
+        # overwrite the View menu choice; only the menu and the close button do.
         self._manager_visibility_actions.append((toggle_action, dock))
         self.managers_menu.addAction(toggle_action)
+
+    def show_manager(self, manager):
+        """Show a manager dock that is closed or covered by another tab."""
+        dock = getattr(manager, "dock_widget", None)
+        if dock is None or dock.isVisible():
+            return
+        self._on_manager_toggle_triggered(dock, True)
 
     def _on_manager_toggle_triggered(self, dock, checked):
         self._manager_dock_open[id(dock)] = bool(checked)
         self.toggle_dock_widget(dock, checked)
         if checked:
             dock.raise_()
-        if not self._restoring_ui:
-            self._save_manager_visibility()
-
-    def _sync_manager_toggle_action(self, action, dock, is_visible):
-        """Inactive tabs report not visible while the dock is still open."""
-        if action is None or dock is None:
-            return
-        if dock.isHidden():
-            self._manager_dock_open[id(dock)] = False
-            checked = False
-        elif is_visible:
-            self._manager_dock_open[id(dock)] = True
-            checked = True
-        else:
-            return
-        if action.isChecked() != checked:
-            action.blockSignals(True)
-            action.setChecked(checked)
-            action.blockSignals(False)
         if not self._restoring_ui:
             self._save_manager_visibility()
 
@@ -993,6 +1050,9 @@ class MainWindow(QMainWindow):
 
     def eventFilter(self, obj, event):
         if isinstance(obj, QDockWidget) and event.type() == QEvent.Close:
+            if getattr(self, "_closing", False):
+                event.ignore()
+                return True
             obj.hide()
             self._manager_dock_open[id(obj)] = False
             for action, dock in self._manager_visibility_actions:
@@ -1008,6 +1068,8 @@ class MainWindow(QMainWindow):
         return super().eventFilter(obj, event)
 
     def _save_manager_visibility(self):
+        if self._restoring_ui or not self._accept_ui_saves:
+            return
         for action, dock in self._manager_visibility_actions:
             if dock is None:
                 continue
@@ -1028,10 +1090,12 @@ class MainWindow(QMainWindow):
             action.blockSignals(True)
             action.setChecked(visible)
             action.blockSignals(False)
-            self.toggle_dock_widget(dock, visible)
+            # show() on an already-open tab changes which tab is current.
+            if visible == dock.isHidden():
+                self.toggle_dock_widget(dock, visible)
 
     def _save_ui_layout(self):
-        if self._restoring_ui:
+        if self._restoring_ui or not self._accept_ui_saves:
             return
         settings.setValue("mainwindow/geometry", self.saveGeometry())
         settings.setValue("mainwindow/windowState", self.saveState())
@@ -1047,13 +1111,14 @@ class MainWindow(QMainWindow):
             settings.setValue("ui/brush_size", int(slider.value()))
         url_input = getattr(self.nnunet_client_manager, "server_url_input", None)
         if url_input is not None:
-            settings.setValue("ui/nnunet_server_url", url_input.text().strip())
+            url = url_input.currentText().strip() if hasattr(url_input, "currentText") else url_input.text().strip()
+            settings.setValue("ui/nnunet_server_url", url)
         settings.sync()
 
     def _restore_session_preferences(self):
         self._restoring_ui = True
         try:
-            geometry = settings.value("mainwindow/geometry")
+            geometry = _settings_bytes(settings.value("mainwindow/geometry"))
             if geometry is not None:
                 self.restoreGeometry(geometry)
             else:
@@ -1064,7 +1129,7 @@ class MainWindow(QMainWindow):
                         self.resize(int(float(width)), int(float(height)))
                 except (TypeError, ValueError):
                     pass
-            state = settings.value("mainwindow/windowState")
+            state = _settings_bytes(settings.value("mainwindow/windowState"))
             if state is not None:
                 self.restoreState(state)
             self._pending_maximized = as_bool(settings.value("mainwindow/maximized"), False)
@@ -1088,10 +1153,33 @@ class MainWindow(QMainWindow):
             if url_input is not None:
                 saved_url = settings.value("ui/nnunet_server_url")
                 if saved_url:
-                    url_input.setText(str(saved_url))
-                url_input.editingFinished.connect(self._save_ui_layout)
+                    self._select_nnunet_server_url(str(saved_url))
+                if hasattr(url_input, "activated"):
+                    url_input.activated.connect(lambda _index: self._save_ui_layout())
+                elif hasattr(url_input, "editingFinished"):
+                    url_input.editingFinished.connect(self._save_ui_layout)
         finally:
             self._restoring_ui = False
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self._first_show_done:
+            return
+        self._first_show_done = True
+        # show() turns hidden docks back on. Re-apply after that settles,
+        # and do not write those transient visibility events to settings.
+        QTimer.singleShot(0, self._finish_ui_restore)
+
+    def _finish_ui_restore(self):
+        self._restoring_ui = True
+        try:
+            if self._pending_maximized and not self.isMaximized():
+                self.showMaximized()
+            self._apply_saved_manager_visibility()
+            self._refresh_manager_visibility_checks()
+        finally:
+            self._restoring_ui = False
+            self._accept_ui_saves = True
 
     def _on_base_image_toggled(self, checked):
         self.vtk_viewer.toggle_base_image(checked)
@@ -1222,8 +1310,16 @@ class MainWindow(QMainWindow):
         """
         Override the closeEvent to log application or window close.
         """
+        if not self.ensure_changes_saved():
+            event.ignore()
+            return
         logger.info("MainWindow is closing.")
+        self._closing = True
+        self._restoring_ui = False
+        self._accept_ui_saves = True
         self._save_ui_layout()
+        # Hiding the window reports every dock as closed. Do not record that.
+        self._accept_ui_saves = False
         super().closeEvent(event)
 
        
@@ -1689,6 +1785,7 @@ class MainWindow(QMainWindow):
             self.setWindowTitle(f"Image Labeler 2D - {os.path.basename(file_path)}")
             
             logger.info("Image loaded successfully")
+            self.segmentation_list_manager.update_nnunet_prediction_tool_button_state()
             return True
         except Exception as e:
             logger.error(f"Failed to load image:{e}") 
@@ -1720,30 +1817,184 @@ class MainWindow(QMainWindow):
             return True
         elif response == QMessageBox.No:
             return False
+
+    def show_yes_no_cancel_question_dialog(self, title, msg):
+        """Return 'yes', 'no', or 'cancel'."""
+        msg_box = QMessageBox(self)
+        msg_box.setIcon(QMessageBox.Question)
+        msg_box.setWindowTitle(title)
+        msg_box.setText(msg)
+        msg_box.setStandardButtons(QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel)
+        msg_box.setDefaultButton(QMessageBox.Yes)
+        response = msg_box.exec_()
+        if response == QMessageBox.Yes:
+            return "yes"
+        if response == QMessageBox.No:
+            return "no"
+        return "cancel"
+
+    def ensure_changes_saved(self):
+        """Ask to save dirty work. Return False when the user cancels."""
+        if not self.modified():
+            return True
+        choice = self.show_yes_no_cancel_question_dialog(
+            "Save Workspace",
+            "There are unsaved changes. Do you want to save the workspace?",
+        )
+        if choice == "cancel":
+            return False
+        if choice == "no":
+            return True
+        return bool(self.save_workspace())
             
+    def get_nnunet_prediction_context(self):
+        """Server and dataset used by the nnUNet Prediction Tool."""
+        manager = self.nnunet_client_manager
+        dataset = manager.get_selected_dataset() or {}
+        return {
+            "server_url": manager.get_server_url(),
+            "case": {},
+            "dataset": dataset,
+        }
+
     def close_workspace(self):
 
         if self.vtk_image is None:
             self.show_popup("Close Image", "No image has been loaded.")
-            return 
+            return False
 
-        if self.modified():
-            yes = self.show_yes_no_question_dialog("Save Workspace", "There are modified objects. Do you want to save the workspace?")
-
-            if yes:
-                self.save_workspace()
+        if not self.ensure_changes_saved():
+            return False
         
         for manager in self.managers:
             manager.clear()
 
         self.vtk_viewer.clear()
 
-
-     
-
         self.image_path = None
         self.vtk_image = None
         self.image_type = None
+        self.segmentation_list_manager.update_nnunet_prediction_tool_button_state()
+        return True
+
+    def reset_modified(self):
+        for manager in self.managers:
+            manager.reset_modified()
+
+    def _select_nnunet_server_url(self, url):
+        from config import set_nnunet_selected_server_url
+        url = str(url or "").strip().rstrip("/")
+        if not url:
+            return
+        widget = getattr(self.nnunet_client_manager, "server_url_input", None)
+        if widget is None:
+            return
+        set_nnunet_selected_server_url(url)
+        if hasattr(widget, "findText"):
+            index = widget.findText(url)
+            if index < 0:
+                widget.addItem(url)
+                index = widget.findText(url)
+            if index >= 0:
+                widget.setCurrentIndex(index)
+        elif hasattr(widget, "setText"):
+            widget.setText(url)
+
+    def _copy_image_geometry(self, source, target):
+        if source is None or target is None:
+            return
+        target.SetOrigin(source.GetOrigin())
+        target.SetSpacing(source.GetSpacing())
+        if hasattr(target, "SetDirectionMatrix") and hasattr(source, "GetDirectionMatrix"):
+            target.SetDirectionMatrix(source.GetDirectionMatrix())
+
+    def _load_nnunet_label_layers(self, labels_path):
+        dataset = self.nnunet_client_manager.get_selected_dataset() or {}
+        labels = dataset.get("labels") or {}
+        composit = None
+        if labels_path and os.path.exists(labels_path):
+            from itkvtk import extract_binary_label_image, load_vtk_image_using_sitk
+            composit = load_vtk_image_using_sitk(labels_path)
+            self._copy_image_geometry(self.vtk_image, composit)
+
+        manager = self.segmentation_list_manager
+        for label_name, label_value in labels.items():
+            try:
+                value = int(label_value)
+            except (TypeError, ValueError):
+                continue
+            if value <= 0:
+                continue
+            if composit is not None:
+                label_image = extract_binary_label_image(composit, value)
+                self._copy_image_geometry(self.vtk_image, label_image)
+            else:
+                label_image = manager.create_empty_segmentation()
+            color = manager.color_rotator.next()
+            manager.add_layer(
+                segmentation=label_image,
+                layer_name=str(label_name),
+                color_vtk=[color[0] / 255.0, color[1] / 255.0, color[2] / 255.0],
+                alpha=0.4,
+            )
+
+    def _apply_nnunet_window_level(self, window_level):
+        if not isinstance(window_level, dict):
+            return
+        try:
+            window = float(window_level.get("window"))
+            level = float(window_level.get("level"))
+        except (TypeError, ValueError):
+            return
+        if window <= 0:
+            return
+        low = level - window / 2.0
+        high = level + window / 2.0
+        slider = self.range_slider
+        slider.range_min = min(slider.range_min, low)
+        slider.range_max = max(slider.range_max, high)
+        slider.low_value = low
+        slider.high_value = high
+        slider.update()
+        self.update_window_level()
+
+    def nnunet_image_dataset_downloaded(self, image_path, labels_path, sender):
+        import qt_tools
+        if sender is not None:
+            sender._load_completed = False
+        if self.vtk_image is not None and not self.close_workspace():
+            return
+        with qt_tools.busy_progress(self, title="Loading", label="Opening image in viewer..."):
+            if not self.load_image_file(image_path):
+                return
+            self._load_nnunet_label_layers(labels_path)
+            self._apply_nnunet_window_level(getattr(sender, "_pending_load_window_level", None))
+            self.reset_modified()
+        if sender is not None:
+            sender._load_completed = True
+
+    def nnunet_label_dataset_downloaded(self, labels_path, sender):
+        import qt_tools
+        if self.modified() and not self.ensure_changes_saved():
+            return
+        if self.vtk_image is None:
+            self.show_popup(
+                "Load Label",
+                "Open the image before downloading its label.",
+                QMessageBox.Warning,
+            )
+            return
+        if not labels_path or not os.path.exists(labels_path):
+            self.show_popup(
+                "Load Label",
+                f"Label file not found: {labels_path}",
+                QMessageBox.Warning,
+            )
+            return
+        with qt_tools.busy_progress(self, title="Loading Label", label="Applying label layers..."):
+            self.segmentation_list_manager.clear()
+            self._load_nnunet_label_layers(labels_path)
+            self.reset_modified()
 
 
 
@@ -1755,13 +2006,13 @@ class MainWindow(QMainWindow):
         """Save the current workspace to a folder."""
         if self.vtk_image is None:
             self.print_status("No image loaded. Cannot save workspace.")
-            return
+            return False
 
         # workspace json file
         workspace_json_path, _ = QFileDialog.getSaveFileName(self, "Save Workspace", "", "Json (*.json)")
         if not workspace_json_path:
             logger.info("Save workspace operation canceled by user.")
-            return 
+            return False 
         
         # save to last_directory
         settings.setValue("last_directory", os.path.dirname(workspace_json_path))
@@ -1805,10 +2056,12 @@ class MainWindow(QMainWindow):
             logger.info(f"Workspace metadata saved to {workspace_json_path}.")
             self.print_status(f"Workspace saved to {workspace_json_path}.")
             self.show_popup("Save Workspace", "Workspace saved successfully.", QMessageBox.Information)
+            return True
         except Exception as e:
             logger.error(f"Failed to save workspace: {e}", exc_info=True)
             self.print_status("Failed to save workspace. Check logs for details.")
-            self.show_popup("Save Workspace", f"Error saving workspace: {str(e)}", QMessageBox.Critical)      
+            self.show_popup("Save Workspace", f"Error saving workspace: {str(e)}", QMessageBox.Critical)
+            return False      
 
     def open_workspace(self):
         """Load a workspace from a folder."""
@@ -1955,20 +2208,25 @@ def _strip_project_args(argv):
     return kept
 
 
-if __name__ == "__main__":
+def main():
+    if _smoke_requested():
+        _run_smoke_test()
     logger.info("Application started")
     open_json = resolve_cli_project_path(sys.argv)
     sys.argv = _strip_project_args(sys.argv)
 
     from PyQt5.QtCore import QTimer
+    from app_icon import load_app_icon
     from splash_screen import close_splash, create_splash, show_message
+    from ui_theme import apply_material_theme
     from version import __version__
 
     app = QApplication(sys.argv)
     if not open_json:
         open_json = resolve_cli_project_path(list(app.arguments()))
 
-    app_icon = QIcon(brush_icon_path)
+    apply_material_theme(app)
+    app_icon = load_app_icon(_resource_dir())
     app.setWindowIcon(app_icon)
     app.aboutToQuit.connect(lambda: logger.info("Application is quitting."))
 
@@ -1995,3 +2253,7 @@ if __name__ == "__main__":
         # singleShot(0) while the splash is still processing events.
         QTimer.singleShot(250, _open_cli_project)
     sys.exit(app.exec_())
+
+
+if __name__ == "__main__":
+    main()

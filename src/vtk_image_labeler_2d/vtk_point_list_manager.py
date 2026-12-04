@@ -1,7 +1,7 @@
 
 import vtk
 from PyQt5.QtCore import Qt
-from PyQt5.QtWidgets import (QListWidgetItem, QVBoxLayout, QPushButton, QLabel, QWidget, QDockWidget, QListWidget, QHBoxLayout, QPushButton, QCheckBox, QLineEdit)
+from PyQt5.QtWidgets import (QListWidgetItem, QVBoxLayout, QPushButton, QLabel, QWidget, QDockWidget, QListWidget, QHBoxLayout, QPushButton, QCheckBox, QLineEdit, QColorDialog)
 from PyQt5.QtCore import pyqtSignal, QObject
 from PyQt5.QtGui import QColor
 
@@ -30,10 +30,12 @@ class PointItem:
         # Add observer for position change
         self.widget.AddObserver("InteractionEvent", self.on_position_changed)
 
-        # Add the widget to the interactor
+        # Add the widget to the interactor. The marker stays visible, but it
+        # can be dragged only while editing is on.
         if interactor:
             self.widget.SetInteractor(interactor)
-            self.widget.EnabledOn()
+        self.editing = False
+        self.set_editing(False)
 
     def destroy(self):
         # Disable and delete the widget
@@ -54,13 +56,26 @@ class PointItem:
     def set_highlight(self, highlighted):
         if highlighted:
             #self.representation.SetHandleSize(20.0)
-            self.representation.GetProperty().SetLineWidth(6.0)
+            self.representation.GetProperty().SetLineWidth(4.0)
         else: 
             #self.representation.SetHandleSize(10.0)
             self.representation.GetProperty().SetLineWidth(3.0)
 
+    def set_editing(self, editing):
+        """The point stays on screen. Dragging is on only while editing is pressed."""
+        self.editing = bool(editing)
+        if not self.visible:
+            self.widget.EnabledOff()
+            return
+        self.widget.EnabledOn()
+        if self.editing:
+            self.widget.ProcessEventsOn()
+        else:
+            self.widget.ProcessEventsOff()
+
     def set_visibility(self, visible):
-        self.widget.EnabledOn() if visible else self.widget.EnabledOff()
+        self.visible = visible
+        self.set_editing(getattr(self, "editing", False))
 
     def on_position_changed(self, obj, event):
         self.coordinates = list(self.representation.GetWorldPosition())
@@ -82,6 +97,8 @@ class PointListItemWidget(QWidget):
         self.checkbox = QCheckBox()
         self.checkbox.setChecked(self.point.visible)
         self.checkbox.stateChanged.connect(self.toggle_visibility)
+        from qt_tools import enable_show_hide_all_menu
+        enable_show_hide_all_menu(self.checkbox, lambda: self.manager.list_widget)
         self.layout.addWidget(self.checkbox)
 
         # Color patch for the point
@@ -209,6 +226,7 @@ class PointListManager(QObject):
         self.points = {}  # List of Point objects
         self.active_point_name = None
         self.name = name
+        self.edit_points = False
 
         self._modified = False
 
@@ -247,9 +265,12 @@ class PointListManager(QObject):
         add_point_button.clicked.connect(self.add_point_clicked)
         button_layout.addWidget(add_point_button)
 
-        edit_point_button = QPushButton("Edit Points")
-        edit_point_button.clicked.connect(self.edit_points_clicked)
-        button_layout.addWidget(edit_point_button)
+        self.edit_points_button = QPushButton("Edit Points")
+        self.edit_points_button.setCheckable(True)
+        self.edit_points_button.setChecked(False)
+        self.edit_points_button.setToolTip("Drag points while this is pressed")
+        self.edit_points_button.toggled.connect(self.set_edit_points)
+        button_layout.addWidget(self.edit_points_button)
 
         layout.addLayout(button_layout)
         widget.setLayout(layout)
@@ -286,6 +307,7 @@ class PointListManager(QObject):
             name = self.generate_unique_name()
 
         self.points[name]= editable_point
+        editable_point.set_editing(self.edit_points)
 
         item_widget = PointListItemWidget(name, editable_point, self)
         item = QListWidgetItem()
@@ -299,12 +321,13 @@ class PointListManager(QObject):
 
         self.log_message.emit("INFO", f"Added point at {coordinates}")
 
-    def edit_points_clicked(self):
-        """Toggle editing mode for points."""
-        self.editing_points_enabled = not self.editing_points_enabled
-        for point in self.points:
-            point.set_visibility(self.editing_points_enabled)
-        self.log_message.emit("INFO", f"Point editing {'enabled' if self.editing_points_enabled else 'disabled'}.")
+    def set_edit_points(self, enabled):
+        self.edit_points = bool(enabled)
+        for point in self.points.values():
+            point.set_editing(self.edit_points)
+        window = self.vtk_renderer.GetRenderWindow()
+        if window is not None:
+            window.Render()
 
     def on_point_changed(self, name):
         self._modified = True

@@ -37,6 +37,8 @@ class RectItem:
         self.set_color(self.color)
 
         renderer.AddActor(self.rect_actor)
+        self.editing = False
+        self.set_editing(False)
 
     def destroy(self):
         # Remove handles from the renderer
@@ -70,12 +72,17 @@ class RectItem:
 
         print("RectItem successfully destroyed.")
 
+    def create_handle_representation(self, position, color):
+        """Crosshair at a corner or the center. A sphere stays large on screen when zoomed out."""
+        handle_rep = vtk.vtkPointHandleRepresentation3D()
+        handle_rep.SetWorldPosition(position)
+        handle_rep.GetProperty().SetColor(color[0] / 255, color[1] / 255, color[2] / 255)
+        return handle_rep
+
     def create_center_handle(self, color, renderer, interactor):
         """Create a handle at the rectangle's center."""
         center = self.calculate_center()
-        handle_rep = vtk.vtkPointHandleRepresentation3D()
-        handle_rep.SetWorldPosition(center)
-        handle_rep.GetProperty().SetColor(color[0] / 255, color[1] / 255, color[2] / 255)
+        handle_rep = self.create_handle_representation(center, color)
 
         handle_widget = vtk.vtkHandleWidget()
         handle_widget.SetRepresentation(handle_rep)
@@ -139,9 +146,7 @@ class RectItem:
 
     def create_handle(self, index, position, color, renderer, interactor):
         """Create a handle at a given position."""
-        handle_rep = vtk.vtkPointHandleRepresentation3D()
-        handle_rep.SetWorldPosition(position)
-        handle_rep.GetProperty().SetColor(color[0] / 255, color[1] / 255, color[2] / 255)
+        handle_rep = self.create_handle_representation(position, color)
 
         handle_widget = vtk.vtkHandleWidget()
         handle_widget.SetRepresentation(handle_rep)
@@ -244,16 +249,26 @@ class RectItem:
         self.center_handle.GetRepresentation().SetWorldPosition(self.calculate_center())
 
 
+    def set_editing(self, editing):
+        """Corner and center handles can be dragged only while editing is on."""
+        self.editing = bool(editing)
+        enabled = self.editing and self.visible
+        for handle in self.handles:
+            handle.EnabledOn() if enabled else handle.EnabledOff()
+        if self.center_handle is not None:
+            self.center_handle.EnabledOn() if enabled else self.center_handle.EnabledOff()
+
     def set_visibility(self, visible):
         self.visible = visible
-        for handle in self.handles:
-            handle.EnabledOn() if visible else handle.EnabledOff()
         self.rect_actor.SetVisibility(visible)
+        self.set_editing(getattr(self, "editing", False))
 
     def set_color(self, color):
         self.color = color
         self.rect_actor.GetProperty().SetColor(color[0] / 255, color[1] / 255, color[2] / 255)
-        for handle in self.handles:
+        for handle in list(self.handles) + [self.center_handle]:
+            if handle is None:
+                continue
             handle.GetRepresentation().GetProperty().SetColor(color[0] / 255, color[1] / 255, color[2] / 255)
 
     def set_highlight(self, highlighted):
@@ -278,6 +293,8 @@ class RectListItemWidget(QWidget):
         self.checkbox = QCheckBox()
         self.checkbox.setChecked(self.rect.visible)
         self.checkbox.stateChanged.connect(self.toggle_visibility)
+        from qt_tools import enable_show_hide_all_menu
+        enable_show_hide_all_menu(self.checkbox, lambda: self.manager.list_widget)
         self.layout.addWidget(self.checkbox)
 
         # Color patch for the rectangle
@@ -380,6 +397,7 @@ class RectListManager(QObject):
         self.rects = {}  # Dictionary of RectItem objects
         self.active_rect_name = None
         self.name = name
+        self.edit_rects = False
 
     def clear(self):
         """Clear all rectangles and their widgets."""
@@ -406,9 +424,16 @@ class RectListManager(QObject):
         # Buttons to manage rectangles
         button_layout = QHBoxLayout()
 
-        add_rect_button = QPushButton("Add Rectangle")
+        add_rect_button = QPushButton("Add Rect")
         add_rect_button.clicked.connect(self.add_rect_clicked)
         button_layout.addWidget(add_rect_button)
+
+        self.edit_rects_button = QPushButton("Edit Rects")
+        self.edit_rects_button.setCheckable(True)
+        self.edit_rects_button.setChecked(False)
+        self.edit_rects_button.setToolTip("Drag rectangle corners and centers while this is pressed")
+        self.edit_rects_button.toggled.connect(self.set_edit_rects)
+        button_layout.addWidget(self.edit_rects_button)
 
         layout.addLayout(button_layout)
         widget.setLayout(layout)
@@ -443,6 +468,14 @@ class RectListManager(QObject):
             index += 1
         return f"{base_name} {index}"
 
+    def set_edit_rects(self, enabled):
+        self.edit_rects = bool(enabled)
+        for rect in self.rects.values():
+            rect.set_editing(self.edit_rects)
+        window = self.vtk_renderer.GetRenderWindow()
+        if window is not None:
+            window.Render()
+
     def add_rect_clicked(self):
         renderer = self.vtk_viewer.get_renderer()
         camera = renderer.GetActiveCamera()
@@ -473,6 +506,7 @@ class RectListManager(QObject):
             name = self.generate_unique_name()
 
         self.rects[name] = rect
+        rect.set_editing(self.edit_rects)
 
         item_widget = RectListItemWidget(name, rect, self)
         item = QListWidgetItem()
@@ -481,6 +515,7 @@ class RectListManager(QObject):
         self.list_widget.addItem(item)
         self.list_widget.setItemWidget(item, item_widget)
         self.list_widget.setCurrentItem(item)
+        self._modified = True
 
     def find_list_widget_item_by_text(self, text):
         """
@@ -532,10 +567,12 @@ class RectListManager(QObject):
     
 
     def update_rect_name(self, old_name, new_name):
-        if old_name in self.rects:
+        if old_name in self.rects and old_name != new_name:
             self.rects[new_name] = self.rects.pop(old_name)
+            self._modified = True
 
     def on_rect_changed(self, name):
+        self._modified = True
         self.vtk_renderer.GetRenderWindow().Render()
 
     def save_state(self, data_dict, data_dir):

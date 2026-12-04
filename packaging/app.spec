@@ -11,17 +11,18 @@ from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 SPEC_DIR = Path(SPECPATH).resolve()
 ROOT = SPEC_DIR.parent
-ENTRY = ROOT / "vtkapp.py"
+PKG = ROOT / "src" / "vtk_image_labeler_2d"
+ENTRY = PKG / "app.py"
 
 datas = []
 binaries = []
 hiddenimports = []
 
-icons = ROOT / "icons"
+icons = PKG / "icons"
 if icons.exists():
     datas.append((str(icons), "icons"))
 
-for name in ("vtk", "PyQt5", "SimpleITK"):
+for name in ("vtk", "PyQt5", "SimpleITK", "qtawesome"):
     try:
         d, b, h = collect_all(name)
         datas += d
@@ -48,15 +49,36 @@ hiddenimports += [
     "cli_args",
     "splash_screen",
     "version",
+    "view_state",
+    "ui_theme",
+    "ui_icons",
+    "app_icon",
+    "qtawesome",
     "itk",
     "itkvtk",
     "vtk_tools",
     "color_rotator",
     "line_edit2",
     "labeled_slider",
+    "labeled_float_slider",
     "rangeslider",
     "nnunet_service",
     "nnunet_client_manager",
+    "nnunet_prediction_tool_dialog",
+    "threshold_tool",
+    "canny_tool",
+    "bb_center",
+    "graphcut_histogram",
+    "label_ops",
+    "nnunet_image_dataset_listwidget",
+    "nnunet_predictions_listwidget",
+    "nnunet_login_dialog",
+    "flowlayout",
+    "qt_tools",
+    "base_object",
+    "base_widget",
+    "zip_tools",
+    "metadata_dialog",
     "vtk_segmentation_list_manager",
     "vtk_point_list_manager",
     "vtk_line_list_manager",
@@ -96,7 +118,7 @@ def _is_os_x11_lib(dest_name: str) -> bool:
 
 a = Analysis(
     [str(ENTRY)],
-    pathex=[str(ROOT)],
+    pathex=[str(ROOT), str(PKG)],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
@@ -137,6 +159,7 @@ exe = EXE(
     upx=False,
     console=False,
     disable_windowed_traceback=True,
+    icon=str(SPEC_DIR / "app.ico"),
 )
 
 coll = COLLECT(

@@ -40,18 +40,26 @@ def sitk_to_vtk(sitk_image):
     origin = sitk_image.GetOrigin()
     direction = sitk_image.GetDirection()
 
-    # Create a VTK image
+    # Create a VTK image. Pad 2D images so VTK always sees x, y, z.
+    dims = list(np_array.shape[::-1])
+    while len(dims) < 3:
+        dims.append(1)
+    spacing = list(spacing) + [1.0] * (3 - len(spacing))
+    origin = list(origin) + [0.0] * (3 - len(origin))
+
     vtk_image = vtk.vtkImageData()
-    vtk_image.SetDimensions(np_array.shape[::-1])  # Reverse dimensions to match VTK
-    vtk_image.SetSpacing(spacing)
-    vtk_image.SetOrigin(origin)
+    vtk_image.SetDimensions(int(dims[0]), int(dims[1]), int(dims[2]))
+    vtk_image.SetSpacing(float(spacing[0]), float(spacing[1]), float(spacing[2]))
+    vtk_image.SetOrigin(float(origin[0]), float(origin[1]), float(origin[2]))
 
     # Set the direction matrix if supported by VTK
     if hasattr(vtk_image, "SetDirectionMatrix"):
+        dim = sitk_image.GetDimension()
         vtk_matrix = vtk.vtkMatrix3x3()
-        for i in range(3):
-            for j in range(3):
-                vtk_matrix.SetElement(i, j, direction[i * 3 + j])  # Convert flat list to 3x3
+        vtk_matrix.Identity()
+        for i in range(dim):
+            for j in range(dim):
+                vtk_matrix.SetElement(i, j, direction[i * dim + j])
         vtk_image.SetDirectionMatrix(vtk_matrix)
 
     # Convert numpy array to VTK array
@@ -95,6 +103,22 @@ def save_vtk_image_using_sitk(vtk_image, file_path):
     sitk_image = vtk_to_sitk(vtk_image)
     sitk.WriteImage(sitk_image, file_path, useCompression=True)
     print(f"Saved as {file_path}")
+
+def extract_binary_label_image_from_composit_labels_image(composit_labels_image, label_value):
+    return extract_binary_label_image(composit_labels_image, label_value)
+
+
+def extract_binary_label_image(composit_labels_image, label_value):
+    """Return an unsigned-char mask of voxels equal to label_value."""
+    threshold = vtk.vtkImageThreshold()
+    threshold.SetInputData(composit_labels_image)
+    threshold.ThresholdBetween(label_value, label_value)
+    threshold.SetInValue(1)
+    threshold.SetOutValue(0)
+    threshold.SetOutputScalarTypeToUnsignedChar()
+    threshold.Update()
+    return threshold.GetOutput()
+
 
 def load_vtk_image_using_sitk(file_path):
     sitk_image = sitk.ReadImage(file_path)

@@ -70,18 +70,22 @@ def flip(sitk_image, axis):
 import SimpleITK as sitk
 import numpy as np
 
-def combine_sitk_labels(label_images):
+def combine_sitk_labels(label_images, label_values=None):
     """
     Combine multiple binary label images into a single labeled image.
-    
+
     Parameters:
-        label_images (list of sitk.Image): List of SimpleITK binary label images (0-background, 1-object).
-        
+        label_images (list of sitk.Image): Binary images (0 background, nonzero object).
+        label_values (list of int, optional): Class id written for each image.
+            When omitted, ids are 1, 2, 3, ...
+
     Returns:
         sitk.Image: A single SimpleITK image where each object is uniquely labeled.
     """
     if not label_images:
         raise ValueError("Input label_images list is empty.")
+    if label_values is not None and len(label_values) != len(label_images):
+        raise ValueError("label_values must have one entry for each label image.")
 
     # Get image size and dimension
     ref_size = label_images[0].GetSize()
@@ -97,12 +101,15 @@ def combine_sitk_labels(label_images):
         if arr.shape != label_arrays[0].shape:
             raise ValueError(f"Label image {i} does not match dimensions of the first label image.")
 
-    # Create an empty label map
-    combined_label_array = np.zeros_like(label_arrays[0], dtype=np.uint8)
+    class_ids = [
+        int(i + 1 if label_values is None else label_values[i])
+        for i in range(len(label_arrays))
+    ]
+    pixel_type = np.uint16 if any(value > 255 for value in class_ids) else np.uint8
+    combined_label_array = np.zeros(label_arrays[0].shape, dtype=pixel_type)
 
-    # Assign unique labels to each object
-    for i, label_array in enumerate(label_arrays):
-        combined_label_array[label_array > 0] = i + 1  # Background remains 0, first object = 1, second = 2, etc.
+    for label_array, label_value in zip(label_arrays, class_ids):
+        combined_label_array[label_array > 0] = label_value
 
     # Convert back to SimpleITK image
     combined_label_image = sitk.GetImageFromArray(combined_label_array)

@@ -1,0 +1,60 @@
+[project]
+name = "vtk-image-labeler-2d"
+version = "0.1.6"
+description = "Image Labeler 2D"
+authors = [
+    { name = "Jinkoo", email = "jinkoo2@hotmail.com" }
+]
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "certifi == 2024.12.14",
+    "charset-normalizer == 3.4.1",
+    "contourpy == 1.3.1",
+    "cycler == 0.12.1",
+    "fonttools == 4.55.3",
+    "idna == 3.10",
+    "kiwisolver == 1.4.8",
+    "matplotlib == 3.10.0",
+    "numpy == 2.1.3",
+    "opencv-python == 4.10.0.84",
+    "PyMaxflow (>=1.3.2,<2.0.0)",
+    "packaging == 24.2",
+    "pillow == 11.0.0",
+    "platformdirs == 4.3.6",
+    "pooch == 1.8.2",
+    "pydicom == 3.0.1",
+    "pyparsing == 3.2.0",
+    "PyQt5 == 5.15.11",
+    "PyQt5-Qt5 == 5.15.2 ; sys_platform == 'win32'",
+    "PyQt5-Qt5 >= 5.15.14, < 6 ; sys_platform != 'win32'",
+    "PyQt5_sip == 12.16.1",
+    "python-dateutil == 2.9.0.post0",
+    "python-dotenv (>=1.0.1,<2.0.0)",
+    "qtawesome (>=1.3.1,<2.0.0)",
+    "requests == 2.32.3",
+    "scooby == 0.10.0",
+    "SimpleITK == 2.4.0",
+    "six == 1.17.0",
+    "typing_extensions == 4.12.2",
+    "urllib3 == 2.3.0",
+    "vtk == 9.3.1",
+]
+
+[tool.poetry]
+packages = [{ include = "vtk_image_labeler_2d", from = "src" }]
+
+[tool.poetry.scripts]
+app = "vtk_image_labeler_2d.app:main"
+
+[build-system]
+requires = ["poetry-core>=2.0.0,<3.0.0"]
+build-backend = "poetry.core.masonry.api"
+
+[tool.poetry.group.dev.dependencies]
+pytest = "^8.3.5"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src/vtk_image_labeler_2d"]
+addopts = "-q"

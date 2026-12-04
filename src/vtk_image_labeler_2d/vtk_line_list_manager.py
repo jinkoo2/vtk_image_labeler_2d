@@ -1,7 +1,7 @@
 
 import vtk
 from PyQt5.QtCore import Qt
-from PyQt5.QtWidgets import (QListWidgetItem, QVBoxLayout, QPushButton, QLabel, QWidget, QDockWidget, QListWidget, QHBoxLayout, QPushButton, QCheckBox, QLineEdit)
+from PyQt5.QtWidgets import (QListWidgetItem, QVBoxLayout, QPushButton, QLabel, QWidget, QDockWidget, QListWidget, QHBoxLayout, QPushButton, QCheckBox, QLineEdit, QColorDialog)
 from PyQt5.QtCore import pyqtSignal, QObject
 from PyQt5.QtGui import QColor
 
@@ -94,6 +94,8 @@ class LineListItemWidget(QWidget):
         self.checkbox = QCheckBox()
         self.checkbox.setChecked(self.line.visible)
         self.checkbox.stateChanged.connect(self.toggle_visibility)
+        from qt_tools import enable_show_hide_all_menu
+        enable_show_hide_all_menu(self.checkbox, lambda: self.manager.list_widget)
         self.layout.addWidget(self.checkbox)
 
         # Color patch for the line
@@ -385,6 +387,7 @@ class LineListManager(QObject):
     
 
     def on_line_changed(self, name):
+        self._modified = True
         self.vtk_renderer.GetRenderWindow().Render()
 
     def _notify_profile(self, line):
@@ -393,8 +396,9 @@ class LineListManager(QObject):
             listener(line)
 
     def update_line_name(self, old_name, new_name):
-        if old_name in self.lines:
+        if old_name in self.lines and old_name != new_name:
             self.lines[new_name] = self.lines.pop(old_name)
+            self._modified = True
 
     def save_state(self, data_dict, data_dir):
         """Save the state of all lines to the workspace."""
