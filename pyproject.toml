@@ -1,6 +1,6 @@
 [project]
 name = "vtk-image-labeler-2d"
-version = "0.1.6"
+version = "0.1.7"
 description = "Image Labeler 2D"
 authors = [
     { name = "Jinkoo", email = "jinkoo2@hotmail.com" }
