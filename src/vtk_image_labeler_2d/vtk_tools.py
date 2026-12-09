@@ -56,3 +56,40 @@ def remove_widget(widget, renderer):
 
         # Trigger re-rendering of the scene
         renderer.GetRenderWindow().Render()
+
+# Display orientation -------------------------------------------------------
+# Image row 0 (DICOM top row; the gantry / head side of a head-first supine AP
+# image) is shown at the top of the view, like a DICOM viewer. World (image)
+# coordinates are unchanged: the camera's model transform mirrors y for
+# display only, so pickers still return image millimeters. The camera itself
+# (focal point, position) lives in the mirrored "view" space; use the helpers
+# below to move between the two.
+ROW_ZERO_ON_TOP = True
+
+
+def apply_display_orientation(camera, row_zero_on_top=ROW_ZERO_ON_TOP):
+    transform = vtk.vtkTransform()
+    transform.Scale(1.0, -1.0 if row_zero_on_top else 1.0, 1.0)
+    camera.SetModelTransformMatrix(transform.GetMatrix())
+
+
+def _apply_matrix(matrix, values, w):
+    out = matrix.MultiplyPoint((float(values[0]), float(values[1]), float(values[2]), w))
+    return [out[0], out[1], out[2]]
+
+
+def view_to_world_point(camera, point):
+    """A camera-space point (e.g. the focal point) in image world coordinates."""
+    inverse = vtk.vtkMatrix4x4()
+    vtk.vtkMatrix4x4.Invert(camera.GetModelTransformMatrix(), inverse)
+    return _apply_matrix(inverse, point, 1.0)
+
+
+def world_to_view_vector(camera, vector):
+    """A world (image) displacement expressed in camera space."""
+    return _apply_matrix(camera.GetModelTransformMatrix(), vector, 0.0)
+
+
+def view_center_world(renderer):
+    """The image world point at the center of the view."""
+    return view_to_world_point(renderer.GetActiveCamera(), renderer.GetActiveCamera().GetFocalPoint())

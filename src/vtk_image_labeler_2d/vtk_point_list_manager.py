@@ -6,6 +6,7 @@ from PyQt5.QtCore import pyqtSignal, QObject
 from PyQt5.QtGui import QColor
 
 from logger import logger
+from vtk_tools import view_center_world
 from color_rotator import ColorRotator
 
 class PointItem:
@@ -385,7 +386,7 @@ class PointListManager(QObject):
         """Handle the 'Add Point' button click."""
         # Add a point at the center of the current view
         camera = self.vtk_renderer.GetActiveCamera()
-        focal_point = camera.GetFocalPoint()
+        focal_point = view_center_world(self.vtk_renderer)
         
         # move closer to camera, so that it's visible.
         focal_point = [focal_point[0], focal_point[1], focal_point[2]+1.0]

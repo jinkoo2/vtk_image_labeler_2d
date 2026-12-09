@@ -4,6 +4,7 @@ from PyQt5.QtWidgets import (QListWidgetItem, QVBoxLayout, QPushButton, QLabel, 
 from PyQt5.QtGui import QColor
 
 from logger import logger
+from vtk_tools import view_center_world
 from color_rotator import ColorRotator
 
 class RectItem:
@@ -479,7 +480,7 @@ class RectListManager(QObject):
     def add_rect_clicked(self):
         renderer = self.vtk_viewer.get_renderer()
         camera = renderer.GetActiveCamera()
-        focal_point = camera.GetFocalPoint()
+        focal_point = view_center_world(renderer)
         view_extent = camera.GetParallelScale()
 
         corner1 = [

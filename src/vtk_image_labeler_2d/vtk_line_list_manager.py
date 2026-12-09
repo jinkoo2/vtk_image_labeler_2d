@@ -6,6 +6,7 @@ from PyQt5.QtCore import pyqtSignal, QObject
 from PyQt5.QtGui import QColor
 
 from logger import logger
+from vtk_tools import view_center_world
 from color_rotator import ColorRotator
 
 class LineItem:
@@ -288,7 +289,7 @@ class LineListManager(QObject):
         # Determine the center of the current view
         renderer = self.vtk_viewer.get_renderer()
         camera = renderer.GetActiveCamera()
-        focal_point = camera.GetFocalPoint()
+        focal_point = view_center_world(renderer)
         view_extent = camera.GetParallelScale()  # Approximate size of the visible area
 
         # Calculate start and end points for the new line

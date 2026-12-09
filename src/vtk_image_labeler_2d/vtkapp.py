@@ -73,6 +73,7 @@ from PyQt5.QtWidgets import QWidget, QHBoxLayout, QCheckBox, QLabel, QListWidget
 from PyQt5.QtGui import QPixmap, QImage, QPainter, QColor, QPen, QIcon
 
 from logger import logger
+from vtk_tools import apply_display_orientation, view_center_world, world_to_view_vector
 
 
 class Panning:
@@ -154,6 +155,8 @@ class Panning:
                 last_world_position[1] - current_world_position[1],
                 last_world_position[2] - current_world_position[2],
             ]
+            # The camera lives in the (possibly y-mirrored) display space.
+            delta_world = world_to_view_vector(camera, delta_world)
 
             # Update the camera position and focal point
             camera.SetFocalPoint(
@@ -339,6 +342,7 @@ class VTKViewer(QWidget):
         self.base_renderer.SetLayer(0)
         self.base_renderer.SetBackground(*background_color)  # Set background to gray
         self.base_renderer.GetActiveCamera().SetParallelProjection(True)
+        apply_display_orientation(self.base_renderer.GetActiveCamera())
         self.base_renderer.SetInteractive(True)
 
         # Create a VTK Renderer for the brush actor
@@ -524,7 +528,7 @@ class VTKViewer(QWidget):
     def add_ruler(self):
         """Add a ruler to the center of the current view and enable interaction."""
         camera = self.get_renderer().GetActiveCamera()
-        focal_point = camera.GetFocalPoint()
+        focal_point = view_center_world(self.get_renderer())
         view_extent = camera.GetParallelScale()  # Approximate size of the visible area
 
         # Calculate ruler start and end points
